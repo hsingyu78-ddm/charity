@@ -63,6 +63,9 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
 <main>
 <header><h1>慈基會專案活動數字平台</h1><p>活動當天填一筆，照片自動歸檔雲端硬碟</p></header>
 <section class="card" id="page-fill">
+  <div><label>填報人</label><input id="f-reporter" list="reporter-list" placeholder="輸入代碼或姓名，例：6311" autocomplete="off" oninput="onReporterChange()">
+  <datalist id="reporter-list"></datalist>
+  <input id="f-reporter-other" class="hidden" placeholder="請自填填報人姓名或單位" oninput="onReporterChange()"></div>
   <div class="grid">
     <div><label>日期 <span class="req">*</span></label><input type="date" id="f-date"></div>
     <div><label>主項 <span class="req">*</span></label><select id="f-main" onchange="onMainChange()"></select></div>
@@ -103,9 +106,6 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
     <div><label>義工人次</label><input type="number" id="f-volunteers" min="0" inputmode="numeric"></div>
     <div><label>戶數</label><input type="number" id="f-households" min="0" inputmode="numeric"></div>
     <div id="expense-box"><label>支出（NT$）</label><input type="text" id="f-expense" inputmode="numeric" oninput="formatMoney(this)"></div>
-    <div><label>填報人</label><input id="f-reporter" list="reporter-list" placeholder="輸入代碼或姓名，例：6311" autocomplete="off" oninput="onReporterChange()">
-    <datalist id="reporter-list"></datalist>
-    <input id="f-reporter-other" class="hidden" placeholder="請自填填報人姓名或單位" oninput="onReporterChange()"></div>
   </div>
   <div id="custom-fields-box"></div>
   <label>活動摘要</label><textarea id="f-summary" rows="3" placeholder="人事時地物，例：捐贈熱水瓶給敦切學校學生"></textarea>
@@ -150,6 +150,10 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
 <section class="card hidden" id="page-dash">
   <label>月份（留空看全部）</label>
   <input type="month" id="d-month">
+  <div class="grid">
+    <div><label>主項目</label><select id="d-main" onchange="onDashMainChange()"></select></div>
+    <div><label>子項目</label><select id="d-sub"></select></div>
+  </div>
   <button class="btn" onclick="loadDashboard()">看儀表板</button>
   <div id="dash-results"></div>
 </section>
@@ -158,6 +162,10 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
   <p class="small">檢查機構關懷、長者關懷各據點該月是否已填數字；未辦活動請填「本月未辦理（0）」，與完全未填分開顯示。</p>
   <label>月份</label>
   <input type="month" id="a-month">
+  <div class="grid">
+    <div><label>主項目</label><select id="a-main" onchange="onAnomalyMainChange()"></select></div>
+    <div><label>子項目</label><select id="a-sub"></select></div>
+  </div>
   <button class="btn" onclick="loadAnomaly()">檢查未填據點</button>
   <div id="anomaly-results"></div>
 </section>
@@ -754,9 +762,13 @@ function exportCsv() {
   var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
   a.download = '活動紀錄匯出.csv'; a.click(); URL.revokeObjectURL(a.href);
 }
+function onDashMainChange() {
+  var main = $('d-main').value;
+  fillSelect('d-sub', ['全部'].concat(main === '全部' ? [] : (MAIN_SUBS[main] || [])));
+}
 function loadDashboard() {
   var box = $('dash-results'); box.innerHTML = '<p>載入中…</p>';
-  api('dashboard', { month: $('d-month').value, reporter: reporterValue() }).then(function (res) {
+  api('dashboard', { month: $('d-month').value, reporter: reporterValue(), mainCategory: $('d-main').value === '全部' ? '' : $('d-main').value, subCategory: $('d-sub').value === '全部' ? '' : $('d-sub').value }).then(function (res) {
     if (!res.ok) throw new Error(res.error);
     var t = res.total;
     var html = '<p><b>' + (res.month || '全部月份') + '</b>：活動 ' + t.count + ' 筆、' + t.sessions +
@@ -765,7 +777,9 @@ function loadDashboard() {
     var donations = Object.keys(res.donations).map(function (c) {
       return c + ' ' + res.donations[c].toLocaleString();
     }).join('、');
-    if (donations) html += '<p>捐款：' + donations + '（各幣別分開，不換算）</p>';
+    if (donations) html += '<p>捐贈金額：' + donations + '（各幣別分開，不換算）</p>';
+    if (res.materials && res.materials.length) html += '<p>捐贈品項：' + res.materials.map(function (m) { return esc(m.name) + '（' + m.count + ' 筆）'; }).join('、') + '</p>';
+    if (res.recipients && res.recipients.length) html += '<p>受贈單位：' + res.recipients.map(function (r) { return esc(r.name) + '（' + r.count + ' 筆' + (r.donations ? '，' + esc(r.donations) : '') + '）'; }).join('、') + '</p>';
     html += '<table><tr><th>主項</th><th>筆數</th><th>場次</th><th>受益</th><th>義工</th><th>戶數</th><th>支出</th></tr>' +
       res.byMain.map(function (g) {
         var row = '<tr><td><b>' + esc(g.mainCategory) + '</b></td><td>' + g.count + '</td><td>' + g.sessions +
@@ -789,11 +803,15 @@ function loadDashboard() {
     box.innerHTML = html;
   }).catch(function (err) { box.innerHTML = '<p>載入失敗：' + esc(err.message) + '</p>'; });
 }
+function onAnomalyMainChange() {
+  var main = $('a-main').value;
+  fillSelect('a-sub', ['全部'].concat(main === '全部' ? [] : (MAIN_SUBS[main] || [])));
+}
 function loadAnomaly() {
   var month = $('a-month').value;
   if (!month) { alert('請先選月份'); return; }
   var box = $('anomaly-results'); box.innerHTML = '<p>檢查中…</p>';
-  api('anomaly', { month: month, reporter: reporterValue() }).then(function (res) {
+  api('anomaly', { month: month, reporter: reporterValue(), mainCategory: $('a-main').value === '全部' ? '' : $('a-main').value, subCategory: $('a-sub').value === '全部' ? '' : $('a-sub').value }).then(function (res) {
     if (!res.ok) throw new Error(res.error);
     var groups = { missing: [], notheld: [], filled: [] };
     res.sites.forEach(function (s) { groups[s.status].push(s); });
@@ -842,6 +860,10 @@ function esc(s) {
 }
 (function init() {
   fillSelect('f-main', Object.keys(MAIN_SUBS));
+  fillSelect('d-main', ['全部'].concat(Object.keys(MAIN_SUBS)));
+  onDashMainChange();
+  fillSelect('a-main', ['全部'].concat(Object.keys(MAIN_SUBS)));
+  onAnomalyMainChange();
   fillSelect('f-event', EVENTS);
   fillSelect('f-country', COUNTRIES);
   fillSelect('f-county', Object.keys(SOCIAL_SITES).concat(['其他']));
