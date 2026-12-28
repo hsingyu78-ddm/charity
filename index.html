@@ -1,358 +1,796 @@
-/**
- * 慈基會專案活動數字平台 — Google Apps Script 後端
- * 部署：部署 > 新增部署作業 > 網頁應用程式 > 執行身分「我」> 存取權「任何人」
- * 管理功能（setStatus/lockMonth）需在「專案設定 > 指令碼屬性」設定 ADMIN_TOKEN
- */
-var PROJECT_FOLDER_ID = '1Oz7lpFjHFp2E1-3-5z5JCKK4yT33h0-c'; // 慈基會專案活動照片
-var INDEX_SHEET_ID = '1EeSiqmn8ov8CKHxId7An5kpgDuoDRplWKntJFKCny-4'; // 慈基會專案活動照片索引
-var ACTIVITY_SHEET_NAME = '活動紀錄';
-var ACTIVITY_HEADERS = ['活動編號','clientKey','日期','主項','子活動','階段','事件','國家','地區','地點','場次','受益人次','義工人次','戶數','支出NT','捐款金額','捐款幣別','受贈單位','物資','摘要','備註','填報人','狀態','活動資料夾連結','建立時間','自訂欄位JSON'];
-
-function doGet() { return json_({ ok: true, message: '慈基會專案活動數字平台後端運作中' }); }
-
-function doPost(e) {
-  try {
-    var req = JSON.parse(e.postData.contents);
-    var action = req.action;
-    if (action === 'createActivity') return json_(createActivity_(req.data || {}));
-    if (action === 'uploadPhoto') return json_(uploadPhoto_(req.data || {}));
-    if (action === 'listActivities') return json_(listActivities_(req.data || {}));
-    if (action === 'dashboard') return json_(dashboard_(req.data || {}));
-    if (action === 'anomaly') return json_(anomaly_(req.data || {}));
-    if (action === 'getCustomFields') return json_(getCustomFields_());
-    if (action === 'saveCustomField') return json_(saveCustomField_(req.data || {}));
-    if (action === 'setStatus' || action === 'lockMonth') {
-      checkAdmin_(req.adminToken);
-      return json_(action === 'setStatus' ? setStatus_(req.data || {}) : lockMonth_(req.data || {}));
-    }
-    return json_({ ok: false, error: '不支援的操作' });
-  } catch (err) {
-    return json_({ ok: false, error: '處理失敗，請稍後再試（' + err.message + '）' });
-  }
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>慈基會專案活動數字平台</title>
+<style>
+:root{--gold:#C09A31;--brown:#5b4326;--bg:#faf7f0;--card:#fff;--text:#2b2b2b;--muted:#6b6b6b;--line:#e5ddcb;--red:#c0392b;--green:#2e7d32}
+*{box-sizing:border-box}body{margin:0;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text);font-size:18px;line-height:1.6}
+header{background:var(--brown);color:#fff;padding:16px;text-align:center}header h1{margin:0;font-size:24px}header p{margin:4px 0 0;font-size:15px;opacity:.9}
+body{display:flex}nav{display:flex;flex-direction:column;gap:8px;padding:16px 12px;width:150px;flex:0 0 150px;position:sticky;top:0;height:100vh;box-sizing:border-box}main{flex:1;min-width:0}
+@media(max-width:640px){
+ body{display:block}
+ nav{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;height:auto;flex-direction:row;gap:0;padding:0;background:#fff;border-top:2px solid var(--gold);z-index:50}
+ nav button{flex:1;width:auto;text-align:center;font-size:16px;padding:14px 2px;border:0;border-radius:0;background:#fff}
+ main{padding-bottom:180px}
+ #submit-btn{position:fixed;left:12px;right:12px;bottom:64px;width:auto;z-index:49;margin:0;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 }
+nav button{font-size:18px;padding:12px 10px;width:100%;text-align:left;border-radius:999px;border:2px solid var(--gold);background:#fff;cursor:pointer}
+nav button.active{background:var(--gold);color:#fff;font-weight:700}
+main{max-width:760px;margin:0 auto;padding:0 14px 60px}
+section.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+label{display:block;font-weight:700;margin:14px 0 6px}label .req{color:var(--red)}
+input,select,textarea{width:100%;font-size:18px;padding:12px;border:1.5px solid #cbbfa3;border-radius:10px;background:#fff}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:0 14px}@media(max-width:560px){.grid{grid-template-columns:1fr}}
+.btn{display:block;width:100%;font-size:20px;font-weight:700;padding:16px;border:0;border-radius:12px;background:var(--gold);color:#fff;cursor:pointer;margin-top:20px}
+.btn.secondary{background:#fff;color:var(--brown);border:2px solid var(--gold);font-size:17px;padding:12px}
+.btn:disabled{opacity:.5}
+#progress{margin-top:14px;font-size:17px;color:var(--brown);white-space:pre-line;word-break:break-all}
+.hidden{display:none}
+.result{border:1px solid var(--line);border-radius:12px;padding:14px;margin:12px 0;background:#fffdf7}
+.result h3{margin:0 0 6px;font-size:19px}.result p{margin:3px 0;font-size:16px;color:var(--muted)}
+.result a{color:#8a6d1a;font-weight:700}
+table{width:100%;border-collapse:collapse;font-size:16px}th,td{border-bottom:1px solid var(--line);padding:9px 6px;text-align:right}th:first-child,td:first-child{text-align:left}
+dialog{border:0;border-radius:14px;max-width:92vw;width:560px;padding:20px}dialog textarea{height:200px}
+.small{font-size:15px;color:var(--muted)}
+.badge{display:inline-block;padding:2px 12px;border-radius:999px;font-size:15px;font-weight:700}
+.badge.missing{background:#fdecea;color:var(--red)}
+.badge.notheld{background:#fff4d6;color:#8a6d1a}
+.badge.filled{background:#e6f4ea;color:var(--green)}
+h2.section{font-size:20px;margin:22px 0 4px}
+details.more{margin-top:16px;border:1.5px dashed #cbbfa3;border-radius:12px;padding:6px 14px 14px}
+details.more summary{font-size:18px;font-weight:700;color:var(--brown);cursor:pointer;padding:10px 0}
+input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
+#progress-bar-wrap{height:16px;background:#efe6d2;border-radius:999px;overflow:hidden;margin-top:10px}
+#progress-bar{height:100%;width:0;background:var(--gold);transition:width .3s}
+#photo-preview{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.thumb{position:relative;width:92px}
+.thumb img{width:92px;height:92px;object-fit:cover;border-radius:10px;border:1px solid var(--line)}
+.thumb button{position:absolute;top:-8px;right:-8px;width:30px;height:30px;border-radius:50%;border:0;background:var(--red);color:#fff;font-size:17px;line-height:1;cursor:pointer}
+.thumb span{display:block;font-size:12px;color:var(--muted);word-break:break-all}
+#done-info{font-size:18px;background:#e6f4ea;border-radius:12px;padding:14px;margin-top:14px;word-break:break-all}
+</style>
+</head>
+<body>
+<nav>
+  <button id="tab-fill" class="active" onclick="showTab('fill')">填報</button>
+  <button id="tab-search" onclick="showTab('search')">查詢</button>
+  <button id="tab-dash" onclick="showTab('dash')">儀表板</button>
+  <button id="tab-anomaly" onclick="showTab('anomaly')">異常檢視</button>
+  <button id="tab-admin" onclick="showTab('admin')">管理</button>
+</nav>
+<main>
+<header><h1>慈基會專案活動數字平台</h1><p>活動當天填一筆，照片自動歸檔雲端硬碟</p></header>
+<section class="card" id="page-fill">
+  <div class="grid">
+    <div><label>日期 <span class="req">*</span></label><input type="date" id="f-date"></div>
+    <div><label>主項 <span class="req">*</span></label><select id="f-main" onchange="onMainChange()"></select></div>
+  </div>
+  <label>子活動 <span class="req">*</span></label><select id="f-sub" onchange="onSubChange()"></select>
+  <div id="disaster-box" class="hidden">
+    <div class="grid">
+      <div><label>國內／國外</label><select id="f-scope" onchange="onScopeChange()"><option>國外</option><option>國內</option></select></div>
+      <div><label>階段</label><select id="f-stage"><option>第一階段：緊急救助</option><option>第二階段：家園重建（校園）</option><option>第三階段：心靈重建</option></select></div>
+    </div>
+    <label>災害事件（選「其他」可自建）</label><select id="f-event" onchange="toggleOther('f-event','f-event-other')"></select>
+    <input id="f-event-other" class="hidden" placeholder="請自填事件名稱（必填）">
+    <div id="country-box">
+      <label>國家</label><select id="f-country" onchange="onCountryChange()"></select>
+      <input id="f-country-other" class="hidden" placeholder="請自填國家">
+      <div id="region-box"><label>地區／縣市</label><select id="f-region" onchange="onRegionChange()"></select>
+      <input id="f-region-other" class="hidden" placeholder="請自填地區"></div>
+    </div>
+    <div id="domestic-county-box" class="hidden">
+      <label>縣市</label><select id="f-domestic-county" onchange="toggleOther('f-domestic-county','f-domestic-county-other')"></select>
+      <input id="f-domestic-county-other" class="hidden" placeholder="請自填縣市（必填）">
+    </div>
+  </div>
+  <div id="social-box" class="hidden">
+    <label>縣市</label><select id="f-county" onchange="onCountyChange()"></select>
+    <input id="f-county-other" class="hidden" placeholder="請自填縣市">
+  </div>
+  <div id="scholarship-box" class="hidden">
+    <label>縣市</label><select id="f-scholarship-county" onchange="toggleOther('f-scholarship-county','f-scholarship-county-other')"></select>
+    <input id="f-scholarship-county-other" class="hidden" placeholder="請自填縣市（必填）">
+  </div>
+  <label>據點／地點 <span class="req">*</span></label>
+  <select id="f-location-select" class="hidden" onchange="toggleOther('f-location-select','f-location')"></select>
+  <input id="f-location" placeholder="請填據點或地點">
+  <div class="grid">
+    <div><label>受益人次 <span class="req">*</span></label><input type="number" id="f-beneficiary" min="0" inputmode="numeric"></div>
+    <div><label>場次</label><input type="number" id="f-sessions" min="0" value="1" inputmode="numeric"></div>
+    <div><label>義工人次</label><input type="number" id="f-volunteers" min="0" inputmode="numeric"></div>
+    <div><label>戶數</label><input type="number" id="f-households" min="0" inputmode="numeric"></div>
+    <div><label>支出（NT$）</label><input type="text" id="f-expense" inputmode="numeric" oninput="formatMoney(this)"></div>
+    <div><label>填報人</label><input id="f-reporter" list="reporter-list" placeholder="輸入代碼或姓名，例：6311" autocomplete="off" oninput="onReporterChange()">
+    <datalist id="reporter-list"></datalist>
+    <input id="f-reporter-other" class="hidden" placeholder="請自填填報人姓名或單位" oninput="onReporterChange()"></div>
+  </div>
+  <div id="custom-fields-box"></div>
+  <label>活動摘要</label><textarea id="f-summary" rows="3" placeholder="人事時地物，例：捐贈熱水瓶給敦切學校學生"></textarea>
+  <details class="more" id="more-fields">
+    <summary>更多欄位（捐款、物資、備註）</summary>
+    <label>捐款（不限定災害，沒有可留空）</label>
+    <div class="grid">
+      <div><input type="text" id="f-donation" placeholder="金額" inputmode="numeric" oninput="formatMoney(this)"></div>
+      <div><select id="f-currency" onchange="toggleOther('f-currency','f-currency-other')">
+        <option>台幣</option><option>美元</option><option>泰銖</option><option>緬幣</option><option>其他</option></select></div>
+    </div>
+    <input id="f-currency-other" class="hidden" placeholder="請自填幣別">
+    <label>受贈單位</label><input id="f-recipient" placeholder="捐款給哪個單位">
+    <label>物資</label><input id="f-materials" placeholder="例：熱水瓶 200 個">
+    <label>備註</label><textarea id="f-note" rows="2"></textarea>
+  </details>
+  <label>照片（可多選，最多 30 張）</label>
+  <input type="file" id="f-photos" accept="image/*" multiple onchange="onPhotosChange(this)">
+  <div id="photo-preview"></div>
+  <p class="small">照片會自動壓縮後逐張上傳到雲端硬碟該活動的資料夾；選錯可按縮圖右上角 ✕ 移除。</p>
+  <button class="btn secondary" onclick="copyLast()">複製上一筆</button>
+  <button class="btn secondary" onclick="markNotHeld()">本月未辦理（受益填 0）</button>
+  <button class="btn" id="submit-btn" onclick="submitForm()">送出填報</button>
+  <div id="progress"></div>
+  <div id="progress-bar-wrap" class="hidden"><div id="progress-bar"></div></div>
+  <div id="done-box" class="hidden">
+    <div id="done-info"></div>
+    <button class="btn" onclick="resetForNext()">再填一筆</button>
+    <button class="btn secondary" onclick="copySummary()">一鍵複製摘要（貼到 LINE 群）</button>
+    <button class="btn secondary" onclick="shareLine()">分享到 LINE</button>
+  </div>
+</section>
 
-function json_(obj) {
-  return ContentService.createTextOutput(JSON.stringify(obj)).setMimeType(ContentService.MimeType.JSON);
+<section class="card hidden" id="page-search">
+  <label>關鍵字（活動、備註、編號、地點）</label>
+  <input id="q-keyword" placeholder="例：尼泊爾">
+  <button class="btn" onclick="searchActivities()">查詢</button>
+  <div id="search-results"></div>
+</section>
+
+<section class="card hidden" id="page-dash">
+  <label>月份（留空看全部）</label>
+  <input type="month" id="d-month">
+  <button class="btn" onclick="loadDashboard()">看儀表板</button>
+  <div id="dash-results"></div>
+</section>
+
+<section class="card hidden" id="page-anomaly">
+  <p class="small">檢查機構關懷、長者關懷各據點該月是否已填數字；未辦活動請填「本月未辦理（0）」，與完全未填分開顯示。</p>
+  <label>月份</label>
+  <input type="month" id="a-month">
+  <button class="btn" onclick="loadAnomaly()">檢查未填據點</button>
+  <div id="anomaly-results"></div>
+</section>
+<section class="card hidden" id="page-admin">
+  <h2 class="section">自訂欄位管理</h2>
+  <p class="small">僅管理員（6311-黃興育、6336-王軍智）可新增／編輯自訂欄位。請先在填報頁選擇管理員填報人。專職可使用填報與查詢功能。</p>
+  <div id="admin-denied" class="result"><p>目前填報人不是管理員，無法編輯自訂欄位。</p></div>
+  <div id="admin-editor" class="hidden">
+    <label>欄位名稱</label><input id="cf-name" placeholder="例：課程名稱">
+    <label>欄位類型</label><select id="cf-type" onchange="toggleCustomOptions()"><option value="text">文字</option><option value="number">數字</option><option value="select">下拉選項</option></select>
+    <div id="cf-options-box" class="hidden"><label>下拉選項（用逗號或換行分隔）</label><textarea id="cf-options" rows="3" placeholder="例：初階,進階,其他"></textarea></div>
+    <label><input type="checkbox" id="cf-required" style="width:auto"> 必填</label>
+    <label><input type="checkbox" id="cf-enabled" style="width:auto" checked> 啟用（顯示在填報表單）</label>
+    <button class="btn" onclick="saveCustomField()">儲存自訂欄位</button>
+    <div id="cf-progress"></div>
+  </div>
+  <h2 class="section">現有自訂欄位</h2>
+  <div id="cf-list"><p>載入中…</p></div>
+</section>
+</main>
+
+<dialog id="copy-dialog">
+  <p><b>請手動複製</b>（手機長按文字、電腦按 Ctrl/Cmd+C）</p>
+  <textarea id="copy-text" readonly></textarea>
+  <button class="btn secondary" onclick="document.getElementById('copy-text').select()">全選文字</button>
+  <button class="btn" onclick="document.getElementById('copy-dialog').close()">關閉</button>
+</dialog>
+
+<script>
+/* ===== 設定：部署 Apps Script 後，把網頁應用程式網址貼在這裡 ===== */
+var APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbzofkdHFpOS8BfKgPIB3yWHPxjaSpYWkTuTmL4iBkAV7e3eKenu79j2XhxsqG_ncKG9PA/exec';
+
+var MAIN_SUBS = {
+  '災難救助': ['國內災害', '國外災害'],
+  '教育培訓': ['義工培訓', '防災士培訓', '樂齡課程', '其他'],
+  '社會慈善公益': ['機構關懷', '長者關懷', '脆弱家庭', '端午關懷', '中秋關懷', '歲末關懷', '公益交流'],
+  '家庭照顧者支持': ['家照者活動', '送餐服務', '其他'],
+  '百年樹人獎助學金': ['獎助學金頒發', '後續關懷活動', '傑出才藝獎助學金', '其他']
+};
+var TAIWAN_COUNTIES = ['臺北市','新北市','桃園市','臺中市','臺南市','高雄市','基隆市','新竹市','嘉義市','新竹縣','苗栗縣','彰化縣','南投縣','雲林縣','嘉義縣','屏東縣','宜蘭縣','花蓮縣','臺東縣','澎湖縣','金門縣','連江縣','其他'];
+var EVENTS = ['緬甸災後關懷', '泰北災後關懷', '尼泊爾災後關懷', '其他'];
+var COUNTRIES = ['緬甸', '泰北', '尼泊爾', '其他'];
+var MYANMAR_REGIONS = ['曼德勒', '仰光', '實皆', '東枝', '因瓦古城', '茵萊湖', '其他'];
+var THAI_COUNTIES = ['清萊', '其他'];
+var THAI_SITES = ['帕黨培英中學', '清萊建華中學', '清萊懷恩小學', '其他'];
+var REPORTERS = ['6311-黃興育','6336-王軍智','6342-蔡苓苓','6330-蔡雪紅','6327-江美玲','6351-吳慎','其他'];
+var ADMIN_REPORTERS = ['6311-黃興育','6336-王軍智'];
+var FAMILY_SITES = ['中山安心小棧','新店安心小棧','屏東分會','潮州分會','其他'];
+var customFields = [];
+var SOCIAL_SITES = {
+  '臺北市': ['中山安心小棧','松青園','松湛園','優活居','行義機構','北投行義長照機構','北護分院','育昇機構','信義廣慈長照復健醫療中心','文山區和興水岸社宅','文山社福中心','文山興岩長照機構','圓山區信義廣慈社宅','信義社福中心'],
+  '新北市': ['新店安心小棧','金山區公所（北海岸）'],
+  '基隆市': ['暖暖博愛家園安養機構'],
+  '桃園市': ['中壢區佳醫護理之家','桃園脊髓損傷潛能發展中心'],
+  '新竹縣／市': ['尖石鄉那山麻谷泰雅部落兒少據點'],
+  '苗栗縣': ['苗栗區'],
+  '臺中市': ['天主教台中教區','陽光婦女協會'],
+  '彰化縣': ['員林區','福興西勢社區','北斗居仁社區'],
+  '南投縣': ['都達國小','信義鄉雙龍文建站','信義鄉東埔村','雙龍國小'],
+  '雲林縣': ['斗南鎮新光社區發展協會'],
+  '嘉義縣／市': ['嘉義市','大埔鄉漂流木提琴村','西羅亞全人關懷協會','嘉義縣原住民多元永續發展協會','福池協會'],
+  '臺南市': ['文南社區','南廠社區','善化小新社區','觀音村老人養護靜修院','翔裕園綜合長照機構','朝興啟能中心','阿耨婦幼關懷協會','愛延續協會','中華小秀才教育學會'],
+  '高雄市': ['南區社福中心'],
+  '屏東縣': ['屏安醫院','昌黎家屋','新安老人長期照顧中心','佳冬綠照中心','竹田快樂魚日照中心','泰武國中'],
+  '宜蘭縣': ['犯罪被害人保護協會','福氣家族公益協會'],
+  '花蓮縣': ['花蓮分院','越南故事書屋協會'],
+  '臺東縣': ['池上鄉陸安文健站','南田文健站'],
+  '連江縣': ['馬祖']
+};
+
+var lastSummary = '', lastActivity = null, anomalyReminder = '';
+var selectedFiles = [];
+function formatMoney(el) {
+  var digits = el.value.replace(/[^0-9]/g, '');
+  el.value = digits ? Number(digits).toLocaleString('en-US') : '';
 }
-
-function checkAdmin_(token) {
-  var expected = PropertiesService.getScriptProperties().getProperty('ADMIN_TOKEN');
-  if (!expected || token !== expected) throw new Error('管理驗證未通過');
+function moneyValue(id) { return $(id).value.replace(/,/g, ''); }
+function setProgress(doneCount, total, text) {
+  $('progress').textContent = text;
+  var wrap = $('progress-bar-wrap');
+  if (total > 0) { wrap.classList.remove('hidden'); $('progress-bar').style.width = Math.round(doneCount / total * 100) + '%'; }
+  else wrap.classList.add('hidden');
 }
-
-function activitySheet_() {
-  var ss = SpreadsheetApp.openById(INDEX_SHEET_ID);
-  var sheet = ss.getSheetByName(ACTIVITY_SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.insertSheet(ACTIVITY_SHEET_NAME);
-    sheet.appendRow(ACTIVITY_HEADERS);
-    sheet.setFrozenRows(1);
-  } else if (sheet.getRange(1, ACTIVITY_HEADERS.length).getValue() !== '自訂欄位JSON') {
-    sheet.getRange(1, ACTIVITY_HEADERS.length).setValue('自訂欄位JSON');
-  }
-  return sheet;
+function onPhotosChange(input) {
+  Array.prototype.slice.call(input.files || []).forEach(function (f) { selectedFiles.push(f); });
+  input.value = '';
+  renderPhotoPreview();
 }
-
-function readActivities_() {
-  var sheet = activitySheet_();
-  var values = sheet.getDataRange().getValues();
-  var rows = [];
-  for (var i = 1; i < values.length; i++) {
-    var r = {};
-    for (var c = 0; c < ACTIVITY_HEADERS.length; c++) r[ACTIVITY_HEADERS[c]] = values[i][c];
-    r._row = i + 1;
-    rows.push(r);
-  }
-  return rows;
-}
-
-function codePrefix_(mainCategory) {
-  var map = { '災難救助': '災害', '教育培訓': '教育', '社會慈善公益': '社福', '百年樹人獎助學金': '獎助', '家庭照顧者支持': '家照' };
-  return map[mainCategory] || '活動';
-}
-
-function clean_(s) { return String(s || '').replace(/[\\/:*?"<>|]/g, '').trim(); }
-
-function createActivity_(d) {
-  if (!d.date || !d.mainCategory || !d.subCategory || !d.location || d.beneficiary === '' || d.beneficiary == null) {
-    return { ok: false, error: '必填欄位不完整：日期、主項、子活動、據點、受益人次' };
-  }
-  var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    var rows = readActivities_();
-    if (d.clientKey) {
-      for (var i = 0; i < rows.length; i++) {
-        if (rows[i]['clientKey'] === d.clientKey) {
-          return { ok: true, duplicate: true, code: rows[i]['活動編號'], folderUrl: rows[i]['活動資料夾連結'] };
-        }
-      }
-    }
-    var year = String(d.date).slice(0, 4);
-    var prefix = year + '-' + codePrefix_(d.mainCategory) + '-';
-    var max = 0;
-    rows.forEach(function (r) {
-      var code = String(r['活動編號'] || '');
-      if (code.indexOf(prefix) === 0) max = Math.max(max, parseInt(code.slice(prefix.length), 10) || 0);
-    });
-    var code = prefix + ('00' + (max + 1)).slice(-3);
-    var folderName = clean_(code + '_' + d.date + '_' + (d.eventName || d.theme || d.subCategory));
-    var parent = DriveApp.getFolderById(PROJECT_FOLDER_ID);
-    var existing = parent.getFoldersByName(folderName);
-    var folder = existing.hasNext() ? existing.next() : parent.createFolder(folderName);
-    var folderUrl = folder.getUrl();
-    activitySheet_().appendRow([
-      code, d.clientKey || '', d.date, d.mainCategory, d.subCategory, d.stage || '', d.eventName || '',
-      d.country || '', d.region || '', d.location, num_(d.sessions), num_(d.beneficiary), num_(d.volunteers),
-      num_(d.households), num_(d.expense), num_(d.donationAmount), d.donationCurrency || '', d.donationRecipient || '',
-      d.materials || '', d.summary || '', d.note || '', d.reporter || '', '已送出', folderUrl, new Date(),
-      JSON.stringify(d.customFields || {})
-    ]);
-    return { ok: true, code: code, folderUrl: folderUrl, folderId: folder.getId() };
-  } finally { lock.releaseLock(); }
-}
-
-function uploadPhoto_(d) {
-  if (!d.code || !d.dataBase64) return { ok: false, error: '缺少活動編號或照片資料' };
-  var lock = LockService.getScriptLock();
-  lock.waitLock(30000);
-  try {
-    var rows = readActivities_();
-    var act = null;
-    for (var i = 0; i < rows.length; i++) if (rows[i]['活動編號'] === d.code) act = rows[i];
-    if (!act) return { ok: false, error: '找不到活動編號 ' + d.code };
-    var indexSheet = SpreadsheetApp.openById(INDEX_SHEET_ID).getSheets()[0];
-    var indexValues = indexSheet.getDataRange().getValues();
-    // clientKey 冪等：索引照片連結欄旁以檔名+clientKey 檢查（檔名含序號，clientKey 存於備註欄外之隱藏比對：以照片連結回傳）
-    for (var j = 1; j < indexValues.length; j++) {
-      if (d.photoClientKey && String(indexValues[j][15] || '') === d.photoClientKey) {
-        return { ok: true, duplicate: true, fileName: indexValues[j][12], url: indexValues[j][13], folderUrl: indexValues[j][14] };
-      }
-    }
-    var parent = DriveApp.getFolderById(PROJECT_FOLDER_ID);
-    var folderName = clean_(d.code + '_' + fmtDate_(act['日期']) + '_' + (act['事件'] || act['子活動']));
-    var it = parent.getFoldersByName(folderName);
-    var folder = it.hasNext() ? it.next() : parent.createFolder(folderName);
-    var seq = 1;
-    indexValues.forEach(function (r) { if (r[0] === d.code) seq++; });
-    var ext = (d.mimeType === 'image/png') ? 'png' : 'jpg';
-    var theme = clean_(d.theme || act['摘要'] || act['子活動']).slice(0, 20) || clean_(act['子活動']);
-    var fileName = clean_(fmtDate_(act['日期']) + '_' + act['主項'] + '_' + act['子活動'] + '_' + theme) + '_' + ('0' + seq).slice(-2) + '.' + ext;
-    var blob = Utilities.newBlob(Utilities.base64Decode(d.dataBase64), d.mimeType || 'image/jpeg', fileName);
-    var file = folder.createFile(blob);
-    var donation = act['捐款金額'] ? (act['捐款幣別'] + ' ' + Number(act['捐款金額']).toLocaleString()) : '';
-    var expense = act['支出NT'] ? ('NT$' + Number(act['支出NT']).toLocaleString()) : '';
-    indexSheet.appendRow([
-      d.code, fmtDate_(act['日期']), act['主項'], act['子活動'], act['階段'], act['事件'],
-      [act['地區'], act['地點']].filter(String).join(' '), act['受益人次'], act['戶數'],
-      donation, expense, seq === 1 ? act['摘要'] : '', fileName, file.getUrl(), folder.getUrl(),
-      d.photoClientKey || ''
-    ]);
-    return { ok: true, fileName: fileName, url: file.getUrl(), folderUrl: folder.getUrl() };
-  } finally { lock.releaseLock(); }
-}
-
-function listActivities_(d) {
-  var keyword = String(d.keyword || '').trim();
-  var rows = readActivities_().filter(function (r) { return r['狀態'] !== '作廢'; });
-  if (keyword) {
-    rows = rows.filter(function (r) {
-      return ACTIVITY_HEADERS.some(function (h) { return String(r[h] || '').indexOf(keyword) >= 0; });
-    });
-  }
-  rows.sort(function (a, b) { return String(b['日期']).localeCompare(String(a['日期'])); });
-  return { ok: true, activities: rows.slice(0, 200).map(publicRow_) };
-}
-
-function dashboard_(d) {
-  var month = String(d.month || ''); // YYYY-MM，空值為全部
-  var rows = readActivities_().filter(function (r) {
-    return r['狀態'] !== '作廢' && (!month || fmtDate_(r['日期']).slice(0, 7) === month);
+function renderPhotoPreview() {
+  var box = $('photo-preview');
+  box.innerHTML = '';
+  selectedFiles.forEach(function (file, i) {
+    var div = document.createElement('div'); div.className = 'thumb';
+    var img = document.createElement('img'); img.src = URL.createObjectURL(file); img.alt = file.name;
+    var btn = document.createElement('button'); btn.type = 'button'; btn.textContent = '✕';
+    btn.setAttribute('aria-label', '移除這張照片');
+    btn.onclick = function () { selectedFiles.splice(i, 1); renderPhotoPreview(); };
+    var cap = document.createElement('span'); cap.textContent = (i + 1) + '. ' + file.name;
+    div.appendChild(img); div.appendChild(btn); div.appendChild(cap);
+    box.appendChild(div);
   });
-  var byMain = {}, bySub = {}, donations = {}, total = { sessions: 0, beneficiary: 0, volunteers: 0, households: 0, expense: 0, count: rows.length };
-  rows.forEach(function (r) {
-    var m = r['主項'] || '未分類';
-    if (!byMain[m]) byMain[m] = { mainCategory: m, count: 0, sessions: 0, beneficiary: 0, volunteers: 0, households: 0, expense: 0 };
-    var g = byMain[m];
-    g.count++; g.sessions += num_(r['場次']); g.beneficiary += num_(r['受益人次']);
-    g.volunteers += num_(r['義工人次']); g.households += num_(r['戶數']); g.expense += num_(r['支出NT']);
-    var sub = r['子活動'] || '未分類', key = m + '|' + sub;
-    if (!bySub[key]) bySub[key] = { mainCategory: m, subCategory: sub, count: 0, sessions: 0, beneficiary: 0, volunteers: 0, households: 0, expense: 0 };
-    var sg = bySub[key];
-    sg.count++; sg.sessions += num_(r['場次']); sg.beneficiary += num_(r['受益人次']);
-    sg.volunteers += num_(r['義工人次']); sg.households += num_(r['戶數']); sg.expense += num_(r['支出NT']);
-    total.sessions += num_(r['場次']); total.beneficiary += num_(r['受益人次']);
-    total.volunteers += num_(r['義工人次']); total.households += num_(r['戶數']); total.expense += num_(r['支出NT']);
-    if (r['捐款金額']) donations[r['捐款幣別'] || '台幣'] = (donations[r['捐款幣別'] || '台幣'] || 0) + num_(r['捐款金額']);
-  });
-  return { ok: true, month: month, total: total, byMain: Object.keys(byMain).map(function (k) { return byMain[k]; }), bySub: Object.keys(bySub).map(function (k) { return bySub[k]; }), donations: donations };
+  if (selectedFiles.length) {
+    var note = document.createElement('p'); note.className = 'small';
+    note.textContent = '已選 ' + selectedFiles.length + ' 張（最多 30 張）';
+    box.appendChild(note);
+  }
+}
+function markInvalid(el) {
+  el.classList.add('invalid');
+  el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  setTimeout(function () { el.focus(); }, 350);
+  el.addEventListener('input', function clear() { el.classList.remove('invalid'); el.removeEventListener('input', clear); });
+  el.addEventListener('change', function clear2() { el.classList.remove('invalid'); el.removeEventListener('change', clear2); });
+}
+function resetForNext() {
+  ['f-beneficiary','f-volunteers','f-households','f-expense','f-donation','f-recipient','f-materials','f-summary','f-note'].forEach(function (id) { $(id).value = ''; });
+  $('f-sessions').value = 1;
+  document.querySelectorAll('[data-custom-field]').forEach(function (el) { el.value = ''; });
+  selectedFiles = []; renderPhotoPreview();
+  $('done-box').classList.add('hidden');
+  setProgress(0, 0, '');
+  window.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-function setStatus_(d) {
-  var rows = readActivities_();
-  for (var i = 0; i < rows.length; i++) {
-    if (rows[i]['活動編號'] === d.code) {
-      activitySheet_().getRange(rows[i]._row, ACTIVITY_HEADERS.indexOf('狀態') + 1).setValue(d.status);
-      return { ok: true, code: d.code, status: d.status };
+function $(id) { return document.getElementById(id); }
+function fillSelect(id, options) {
+  $(id).innerHTML = options.map(function (o) { return '<option>' + o + '</option>'; }).join('');
+}
+function showTab(name) {
+  ['fill', 'search', 'dash', 'anomaly', 'admin'].forEach(function (t) {
+    $('page-' + t).classList.toggle('hidden', t !== name);
+    $('tab-' + t).classList.toggle('active', t === name);
+  });
+}
+function toggleOther(selectId, inputId) {
+  $(inputId).classList.toggle('hidden', $(selectId).value !== '其他');
+  if ($(selectId).value !== '其他' && inputId === 'f-location') $(inputId).value = $(selectId).value;
+}
+function valueOrOther(selectId, inputId) {
+  return $(selectId).value === '其他' ? $(inputId).value.trim() : $(selectId).value;
+}
+function onMainChange() {
+  var main = $('f-main').value;
+  fillSelect('f-sub', MAIN_SUBS[main] || ['其他']);
+  $('disaster-box').classList.toggle('hidden', main !== '災難救助');
+  $('social-box').classList.toggle('hidden', main !== '社會慈善公益');
+  $('scholarship-box').classList.toggle('hidden', main !== '百年樹人獎助學金');
+  onSubChange();
+}
+function onSubChange() {
+  var main = $('f-main').value;
+  if (main === '災難救助') {
+    $('f-scope').value = $('f-sub').value === '國內災害' ? '國內' : '國外';
+    onScopeChange();
+  } else if (main === '社會慈善公益') { onCountyChange(); }
+  else if (main === '家庭照顧者支持') {
+    var current = $('f-location').value.trim();
+    $('f-location-select').classList.remove('hidden');
+    fillSelect('f-location-select', FAMILY_SITES);
+    if (FAMILY_SITES.indexOf(current) >= 0 && current !== '其他') $('f-location-select').value = current;
+    else if (current) { $('f-location-select').value = '其他'; $('f-location').value = current; }
+    toggleOther('f-location-select', 'f-location');
+  }
+  else { $('f-location-select').classList.add('hidden'); $('f-location').classList.remove('hidden'); }
+}
+function onScopeChange() {
+  $('country-box').classList.toggle('hidden', $('f-scope').value === '國內');
+  $('domestic-county-box').classList.toggle('hidden', $('f-scope').value !== '國內');
+  $('f-location-select').classList.add('hidden'); $('f-location').classList.remove('hidden');
+  if ($('f-scope').value === '國外') onCountryChange();
+}
+function onCountryChange() {
+  toggleOther('f-country', 'f-country-other');
+  var c = $('f-country').value;
+  if (c === '緬甸') { $('region-box').classList.remove('hidden'); fillSelect('f-region', MYANMAR_REGIONS); }
+  else if (c === '泰北') { $('region-box').classList.remove('hidden'); fillSelect('f-region', THAI_COUNTIES); }
+  else { $('region-box').classList.add('hidden'); }
+  onRegionChange();
+}
+function onRegionChange() {
+  toggleOther('f-region', 'f-region-other');
+  if ($('f-country').value === '泰北') {
+    $('f-location-select').classList.remove('hidden');
+    fillSelect('f-location-select', THAI_SITES);
+    toggleOther('f-location-select', 'f-location');
+  } else {
+    $('f-location-select').classList.add('hidden'); $('f-location').classList.remove('hidden');
+    if ($('f-country').value === '緬甸' && $('f-region').value !== '其他' && !$('f-location').value) {
+      $('f-location').value = $('f-region').value;
     }
   }
-  return { ok: false, error: '找不到活動編號' };
 }
-
-function lockMonth_(d) {
-  var rows = readActivities_(), n = 0, sheet = activitySheet_();
-  rows.forEach(function (r) {
-    if (fmtDate_(r['日期']).slice(0, 7) === d.month && (r['狀態'] === '已送出' || r['狀態'] === '已確認')) {
-      sheet.getRange(r._row, ACTIVITY_HEADERS.indexOf('狀態') + 1).setValue('月結鎖定'); n++;
-    }
-  });
-  return { ok: true, month: d.month, locked: n };
+function onCountyChange() {
+  toggleOther('f-county', 'f-county-other');
+  var county = $('f-county').value;
+  if (county === '其他') {
+    $('f-location-select').classList.add('hidden'); $('f-location').classList.remove('hidden');
+  } else {
+    $('f-location-select').classList.remove('hidden');
+    fillSelect('f-location-select', (SOCIAL_SITES[county] || []).concat(['其他']));
+    toggleOther('f-location-select', 'f-location');
+  }
 }
-
-function publicRow_(r) {
-  return {
-    code: r['活動編號'], date: fmtDate_(r['日期']), mainCategory: r['主項'], subCategory: r['子活動'],
-    stage: r['階段'], eventName: r['事件'], country: r['國家'], region: r['地區'], location: r['地點'],
-    sessions: r['場次'], beneficiary: r['受益人次'], volunteers: r['義工人次'], households: r['戶數'],
-    expense: r['支出NT'], donationAmount: r['捐款金額'], donationCurrency: r['捐款幣別'],
-    donationRecipient: r['受贈單位'], summary: r['摘要'], note: r['備註'], reporter: r['填報人'],
-    status: r['狀態'], folderUrl: r['活動資料夾連結'], customFields: parseCustomFields_(r['自訂欄位JSON'])
+function collectForm() {
+  var main = $('f-main').value;
+  var d = {
+    date: $('f-date').value, mainCategory: main, subCategory: $('f-sub').value,
+    location: $('f-location').value.trim(), beneficiary: $('f-beneficiary').value,
+    sessions: $('f-sessions').value, volunteers: $('f-volunteers').value,
+    households: $('f-households').value, expense: moneyValue('f-expense'),
+    donationAmount: moneyValue('f-donation'),
+    donationCurrency: moneyValue('f-donation') ? valueOrOther('f-currency', 'f-currency-other') : '',
+    donationRecipient: $('f-recipient').value.trim(), materials: $('f-materials').value.trim(),
+    summary: $('f-summary').value.trim(), note: $('f-note').value.trim(),
+    reporter: reporterValue(), stage: '', eventName: '', country: '', region: '', customFields: collectCustomFields()
   };
-}
-
-function num_(v) { var n = Number(v); return isNaN(n) ? 0 : n; }
-function fmtDate_(v) {
-  if (v instanceof Date) return Utilities.formatDate(v, 'Asia/Taipei', 'yyyy-MM-dd');
-  return String(v || '').slice(0, 10);
-}
-
-/* ===== 自訂欄位（管理員：6311-黃興育、6336-王軍智） ===== */
-var CUSTOM_SHEET_NAME = '自訂欄位';
-var CUSTOM_HEADERS = ['欄位名稱','類型','下拉選項','必填','啟用','更新者','更新時間'];
-var ADMIN_REPORTERS = ['6311-黃興育', '6336-王軍智'];
-
-function customSheet_() {
-  var ss = SpreadsheetApp.openById(INDEX_SHEET_ID);
-  var sheet = ss.getSheetByName(CUSTOM_SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.insertSheet(CUSTOM_SHEET_NAME);
-    sheet.appendRow(CUSTOM_HEADERS);
-    sheet.setFrozenRows(1);
-  }
-  return sheet;
-}
-function parseCustomFields_(v) {
-  try { return JSON.parse(v || '{}') || {}; } catch (e) { return {}; }
-}
-function getCustomFields_() {
-  var values = customSheet_().getDataRange().getValues();
-  var fields = [];
-  for (var i = 1; i < values.length; i++) {
-    if (!values[i][0]) continue;
-    fields.push({
-      name: String(values[i][0]), type: String(values[i][1] || 'text'),
-      options: String(values[i][2] || '').split(',').map(function (x) { return x.trim(); }).filter(String),
-      required: String(values[i][3]) === '是', enabled: String(values[i][4] || '是') !== '否'
-    });
-  }
-  return { ok: true, fields: fields };
-}
-function saveCustomField_(d) {
-  if (ADMIN_REPORTERS.indexOf(String(d.reporter || '')) < 0) {
-    return { ok: false, error: '僅管理員（6311-黃興育、6336-王軍智）可編輯自訂欄位' };
-  }
-  var name = String(d.name || '').trim();
-  var type = ['text', 'number', 'select'].indexOf(d.type) >= 0 ? d.type : 'text';
-  var options = (d.options || []).map(function (x) { return String(x).trim(); }).filter(String);
-  if (!name) return { ok: false, error: '請填欄位名稱' };
-  if (type === 'select' && !options.length) return { ok: false, error: '下拉選項欄位請填選項' };
-  var lock = LockService.getScriptLock(); lock.waitLock(30000);
-  try {
-    var sheet = customSheet_();
-    var values = sheet.getDataRange().getValues();
-    var row = [name, type, options.join(','), d.required ? '是' : '否', d.enabled === false ? '否' : '是', d.reporter, new Date()];
-    for (var i = 1; i < values.length; i++) {
-      if (String(values[i][0]) === name) {
-        sheet.getRange(i + 1, 1, 1, CUSTOM_HEADERS.length).setValues([row]);
-        return { ok: true, name: name, updated: true };
-      }
+  if (main === '災難救助') {
+    d.stage = $('f-stage').value;
+    d.eventName = valueOrOther('f-event', 'f-event-other');
+    if ($('f-scope').value === '國外') {
+      d.country = valueOrOther('f-country', 'f-country-other');
+      d.region = $('region-box').classList.contains('hidden') ? '' : valueOrOther('f-region', 'f-region-other');
+    } else {
+      d.region = valueOrOther('f-domestic-county', 'f-domestic-county-other');
     }
-    sheet.appendRow(row);
-    return { ok: true, name: name, created: true };
-  } finally { lock.releaseLock(); }
-}
-
-/* ===== 異常檢視：機構關懷／長者關懷未填據點 ===== */
-var SITE_SHEET_NAME = '應填報據點';
-var SITE_HEADERS = ['縣市', '據點', '子活動', '負責專職', '啟用'];
-var DEFAULT_SITES = [
-  ['臺北市','中山安心小棧'],['臺北市','松青園'],['臺北市','松湛園'],['臺北市','優活居'],['臺北市','行義機構'],['臺北市','北投行義長照機構'],['臺北市','北護分院'],['臺北市','育昇機構'],['臺北市','信義廣慈長照復健醫療中心'],['臺北市','文山區和興水岸社宅'],['臺北市','文山社福中心'],['臺北市','文山興岩長照機構'],['臺北市','圓山區信義廣慈社宅'],['臺北市','信義社福中心'],
-  ['新北市','新店安心小棧'],['新北市','金山區公所（北海岸）'],
-  ['基隆市','暖暖博愛家園安養機構'],
-  ['桃園市','中壢區佳醫護理之家'],['桃園市','桃園脊髓損傷潛能發展中心'],
-  ['新竹縣／市','尖石鄉那山麻谷泰雅部落兒少據點'],
-  ['苗栗縣','苗栗區'],
-  ['臺中市','天主教台中教區'],['臺中市','陽光婦女協會'],
-  ['彰化縣','員林區'],['彰化縣','福興西勢社區'],['彰化縣','北斗居仁社區'],
-  ['南投縣','都達國小'],['南投縣','信義鄉雙龍文建站'],['南投縣','信義鄉東埔村'],['南投縣','雙龍國小'],
-  ['雲林縣','斗南鎮新光社區發展協會'],
-  ['嘉義縣／市','嘉義市'],['嘉義縣／市','大埔鄉漂流木提琴村'],['嘉義縣／市','西羅亞全人關懷協會'],['嘉義縣／市','嘉義縣原住民多元永續發展協會'],['嘉義縣／市','福池協會'],
-  ['臺南市','文南社區'],['臺南市','南廠社區'],['臺南市','善化小新社區'],['臺南市','觀音村老人養護靜修院'],['臺南市','翔裕園綜合長照機構'],['臺南市','朝興啟能中心'],['臺南市','阿耨婦幼關懷協會'],['臺南市','愛延續協會'],['臺南市','中華小秀才教育學會'],
-  ['高雄市','南區社福中心'],
-  ['屏東縣','屏安醫院'],['屏東縣','昌黎家屋'],['屏東縣','新安老人長期照顧中心'],['屏東縣','佳冬綠照中心'],['屏東縣','竹田快樂魚日照中心'],['屏東縣','泰武國中'],
-  ['宜蘭縣','犯罪被害人保護協會'],['宜蘭縣','福氣家族公益協會'],
-  ['花蓮縣','花蓮分院'],['花蓮縣','越南故事書屋協會'],
-  ['臺東縣','池上鄉陸安文健站'],['臺東縣','南田文健站'],
-  ['連江縣','馬祖']
-];
-
-function siteSheet_() {
-  var ss = SpreadsheetApp.openById(INDEX_SHEET_ID);
-  var sheet = ss.getSheetByName(SITE_SHEET_NAME);
-  if (!sheet) {
-    sheet = ss.insertSheet(SITE_SHEET_NAME);
-    sheet.appendRow(SITE_HEADERS);
-    // 機構關懷與長者關懷共用主檔：每據點各建一列，專職可在 Sheets 維護（改子活動、填負責專職、啟用填否停用）
-    var rows = [];
-    DEFAULT_SITES.forEach(function (s) {
-      rows.push([s[0], s[1], '機構關懷', '', '是']);
-      rows.push([s[0], s[1], '長者關懷', '', '是']);
-    });
-    sheet.getRange(2, 1, rows.length, SITE_HEADERS.length).setValues(rows);
-    sheet.setFrozenRows(1);
   }
-  return sheet;
+  if (main === '社會慈善公益') d.region = valueOrOther('f-county', 'f-county-other');
+  if (main === '百年樹人獎助學金') d.region = valueOrOther('f-scholarship-county', 'f-scholarship-county-other');
+  return d;
 }
-
-function anomaly_(d) {
-  var month = String(d.month || '');
-  if (!/^\d{4}-\d{2}$/.test(month)) return { ok: false, error: '請提供月份（YYYY-MM）' };
-  var siteValues = siteSheet_().getDataRange().getValues();
-  var sites = [];
-  for (var i = 1; i < siteValues.length; i++) {
-    if (String(siteValues[i][4] || '是') === '否') continue;
-    sites.push({ county: siteValues[i][0], site: siteValues[i][1], subCategory: siteValues[i][2], owner: siteValues[i][3] || '' });
+function reporterValue() {
+  return $('f-reporter').value.trim() === '其他' ? $('f-reporter-other').value.trim() : $('f-reporter').value.trim();
+}
+function isAdminReporter() { return ADMIN_REPORTERS.indexOf(reporterValue()) >= 0; }
+function onReporterChange() {
+  $('f-reporter-other').classList.toggle('hidden', $('f-reporter').value.trim() !== '其他');
+  localStorage.setItem('lastReporter', reporterValue());
+  var admin = isAdminReporter();
+  $('admin-editor').classList.toggle('hidden', !admin);
+  $('admin-denied').classList.toggle('hidden', admin);
+  if (customFields.length) renderCustomFields();
+}
+function collectCustomFields() {
+  var values = {};
+  document.querySelectorAll('[data-custom-field]').forEach(function (el) {
+    values[el.getAttribute('data-custom-field')] = el.value.trim();
+  });
+  return values;
+}
+function renderCustomFields() {
+  var box = $('custom-fields-box'); box.innerHTML = '';
+  customFields.filter(function (f) { return f.enabled; }).forEach(function (f) {
+    var label = document.createElement('label');
+    label.textContent = f.name + (f.required ? ' *' : '');
+    box.appendChild(label);
+    var input;
+    if (f.type === 'select') {
+      input = document.createElement('select');
+      input.innerHTML = '<option value="">請選擇</option>' + (f.options || []).map(function (o) {
+        return '<option>' + esc(o) + '</option>';
+      }).join('');
+    } else {
+      input = document.createElement('input');
+      input.type = f.type === 'number' ? 'number' : 'text';
+      if (f.type === 'number') input.inputMode = 'numeric';
+    }
+    input.setAttribute('data-custom-field', f.name);
+    if (f.required) input.setAttribute('data-custom-required', '1');
+    box.appendChild(input);
+  });
+  var list = $('cf-list');
+  if (!customFields.length) { list.innerHTML = '<p>尚無自訂欄位</p>'; return; }
+  list.innerHTML = customFields.map(function (f, i) {
+    return '<div class="result"><h3>' + esc(f.name) + '</h3><p>類型：' +
+      esc(f.type === 'select' ? '下拉選項' : (f.type === 'number' ? '數字' : '文字')) +
+      (f.options && f.options.length ? '｜選項：' + esc(f.options.join('、')) : '') +
+      '｜' + (f.required ? '必填' : '選填') + '｜' + (f.enabled ? '啟用' : '停用') + '</p>' +
+      (isAdminReporter() ? '<button class="btn secondary" onclick="editCustomField(' + i + ')">編輯</button>' : '') + '</div>';
+  }).join('');
+}
+function loadCustomFields() {
+  return api('getCustomFields', {}).then(function (res) {
+    if (!res.ok) throw new Error(res.error || '載入失敗');
+    customFields = res.fields || [];
+    renderCustomFields();
+  }).catch(function () {
+    customFields = [];
+    renderCustomFields();
+    $('cf-list').innerHTML = '<p>自訂欄位尚未啟用，請先更新後端 Code.gs 並重新部署。</p>';
+  });
+}
+function toggleCustomOptions() {
+  $('cf-options-box').classList.toggle('hidden', $('cf-type').value !== 'select');
+}
+function editCustomField(i) {
+  var f = customFields[i]; if (!f) return;
+  $('cf-name').value = f.name; $('cf-type').value = f.type;
+  $('cf-options').value = (f.options || []).join(',');
+  $('cf-required').checked = !!f.required; $('cf-enabled').checked = !!f.enabled;
+  toggleCustomOptions();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+function saveCustomField() {
+  if (!isAdminReporter()) { alert('僅管理員（黃興育、王軍智）可編輯自訂欄位'); return; }
+  var name = $('cf-name').value.trim();
+  if (!name) { markInvalid($('cf-name')); return; }
+  var options = $('cf-options').value.split(/[,，\n]/).map(function (x) { return x.trim(); }).filter(Boolean);
+  if ($('cf-type').value === 'select' && !options.length) { markInvalid($('cf-options')); return; }
+  $('cf-progress').textContent = '儲存中…';
+  api('saveCustomField', {
+    reporter: reporterValue(), name: name, type: $('cf-type').value, options: options,
+    required: $('cf-required').checked, enabled: $('cf-enabled').checked
+  }).then(function (res) {
+    if (!res.ok) throw new Error(res.error || '儲存失敗');
+    $('cf-progress').textContent = '已儲存，填報表單已更新。';
+    return loadCustomFields();
+  }).catch(function (err) { $('cf-progress').textContent = '儲存失敗：' + err.message; });
+}
+function api(action, data, adminToken) {
+  return fetch(APPS_SCRIPT_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+    body: JSON.stringify({ action: action, data: data || {}, adminToken: adminToken || '' })
+  }).then(function (r) { return r.json(); });
+}
+function compressImage(file) {
+  return new Promise(function (resolve, reject) {
+    var img = new Image();
+    var url = URL.createObjectURL(file);
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      var scale = Math.min(1, 2560 / Math.max(img.width, img.height));
+      var canvas = document.createElement('canvas');
+      canvas.width = Math.round(img.width * scale);
+      canvas.height = Math.round(img.height * scale);
+      canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+      var quality = 0.92;
+      (function tryQuality() {
+        canvas.toBlob(function (blob) {
+          if (!blob) return reject(new Error('照片處理失敗'));
+          if (blob.size > 2500 * 1024 && quality > 0.6) { quality -= 0.08; return tryQuality(); }
+          var reader = new FileReader();
+          reader.onload = function () { resolve({ base64: String(reader.result).split(',')[1], mimeType: 'image/jpeg' }); };
+          reader.onerror = reject;
+          reader.readAsDataURL(blob);
+        }, 'image/jpeg', quality);
+      })();
+    };
+    img.onerror = function () { reject(new Error('照片讀取失敗')); };
+    img.src = url;
+  });
+}
+function uploadOne(code, file, theme) {
+  var photoClientKey = code + '-' + file.name + '-' + file.size + '-' + file.lastModified;
+  return compressImage(file).then(function (img) {
+    var attempt = 0;
+    function tryUpload() {
+      attempt++;
+      return api('uploadPhoto', {
+        code: code, dataBase64: img.base64, mimeType: img.mimeType,
+        theme: theme, photoClientKey: photoClientKey
+      }).then(function (res) {
+        if (!res.ok) throw new Error(res.error || '上傳失敗');
+        return res;
+      }).catch(function (err) {
+        if (attempt < 3) return tryUpload();
+        throw err;
+      });
+    }
+    return tryUpload();
+  });
+}
+function submitForm() {
+  var d = collectForm();
+  var required = [
+    [$('f-date'), d.date], [$('f-main'), d.mainCategory], [$('f-sub'), d.subCategory],
+    [($('f-location-select').classList.contains('hidden') || $('f-location-select').value === '其他') ? $('f-location') : $('f-location-select'), d.location],
+    [$('f-beneficiary'), d.beneficiary]
+  ];
+  for (var r = 0; r < required.length; r++) {
+    if (!required[r][1] && required[r][1] !== 0) { markInvalid(required[r][0]); return; }
   }
-  var activities = readActivities_().filter(function (r) {
-    return r['狀態'] !== '作廢' && (r['子活動'] === '機構關懷' || r['子活動'] === '長者關懷');
+  if (d.mainCategory === '災難救助' && $('f-event').value === '其他' && !$('f-event-other').value.trim()) {
+    markInvalid($('f-event-other')); return;
+  }
+  if (d.mainCategory === '災難救助' && $('f-scope').value === '國內' &&
+      $('f-domestic-county').value === '其他' && !$('f-domestic-county-other').value.trim()) {
+    markInvalid($('f-domestic-county-other')); return;
+  }
+  if (d.mainCategory === '百年樹人獎助學金' && $('f-scholarship-county').value === '其他' &&
+      !$('f-scholarship-county-other').value.trim()) {
+    markInvalid($('f-scholarship-county-other')); return;
+  }
+  var missingCustom = null;
+  document.querySelectorAll('[data-custom-required]').forEach(function (el) {
+    if (!missingCustom && !el.value.trim()) missingCustom = el;
   });
-  sites.forEach(function (s) {
-    var mine = activities.filter(function (r) {
-      return r['子活動'] === s.subCategory && String(r['地點'] || '') === String(s.site);
+  if (missingCustom) { markInvalid(missingCustom); return; }
+  var files = selectedFiles.slice();
+  if (files.length > 30) { alert('照片最多 30 張，請分批上傳'); return; }
+  if (APPS_SCRIPT_URL.indexOf('PASTE_') === 0) { alert('尚未設定後端網址（APPS_SCRIPT_URL），請先完成部署'); return; }
+  d.clientKey = d.date + '|' + d.mainCategory + '|' + d.subCategory + '|' + d.location + '|' + d.summary + '|' + Date.now();
+  var btn = $('submit-btn'); btn.disabled = true;
+  var progress = $('progress');
+  setProgress(0, files.length, '正在送出活動…');
+  api('createActivity', d).then(function (res) {
+    if (!res.ok) throw new Error(res.error || '送出失敗');
+    lastActivity = { code: res.code, folderUrl: res.folderUrl, data: d };
+    localStorage.setItem('lastActivityForm', JSON.stringify(d));
+    localStorage.setItem('lastMainCategory', d.mainCategory);
+    localStorage.setItem('lastReporter', d.reporter);
+    var theme = (d.summary || d.subCategory).slice(0, 20);
+    var chain = Promise.resolve(), done = 0, failed = [];
+    files.forEach(function (file, i) {
+      chain = chain.then(function () {
+        setProgress(i, files.length, '正在壓縮並上傳照片 ' + (i + 1) + '／' + files.length + ' 張…');
+        return uploadOne(res.code, file, theme)
+          .then(function () { done++; })
+          .catch(function () { failed.push(file.name); });
+      });
     });
-    var thisMonth = mine.filter(function (r) { return fmtDate_(r['日期']).slice(0, 7) === month; });
-    var beneficiary = thisMonth.reduce(function (sum, r) { return sum + num_(r['受益人次']); }, 0);
-    var months = mine.map(function (r) { return fmtDate_(r['日期']).slice(0, 7); }).sort();
-    s.lastFilledMonth = months.length ? months[months.length - 1] : '';
-    s.beneficiary = beneficiary;
-    // 三種狀態：完全未填／已填未辦理(0)／已填有數字
-    s.status = !thisMonth.length ? 'missing' : (beneficiary > 0 ? 'filled' : 'notheld');
-  });
-  var order = { missing: 0, notheld: 1, filled: 2 };
-  sites.sort(function (a, b) {
-    return order[a.status] - order[b.status] ||
-      String(a.county).localeCompare(String(b.county)) ||
-      String(a.site).localeCompare(String(b.site));
-  });
-  return { ok: true, month: month, sites: sites };
+    return chain.then(function () {
+      setProgress(files.length, files.length, '完成！照片成功 ' + done + '／' + files.length + ' 張' +
+        (failed.length ? '，失敗 ' + failed.length + ' 張（' + failed.join('、') + '），可重新選該照片再送一次，不會重複建立活動' : ''));
+      $('done-info').innerHTML = '✅ 送出成功<br>活動編號：<b>' + esc(res.code) + '</b>' +
+        (res.folderUrl ? '<br>照片資料夾：<a href="' + esc(res.folderUrl) + '" target="_blank" rel="noopener">開啟雲端硬碟資料夾</a>' : '');
+      lastSummary = buildSummary(d, res.code, res.folderUrl);
+      $('done-box').classList.remove('hidden');
+    });
+  }).catch(function (err) {
+    setProgress(0, 0, '送出失敗：' + err.message + '。資料還在表單裡，請確認網路後再按一次送出。');
+  }).then(function () { btn.disabled = false; });
 }
+function buildSummary(d, code, folderUrl) {
+  var lines = ['【活動回報】' + code,
+    '日期：' + d.date,
+    '專案：' + d.mainCategory + '／' + d.subCategory + (d.stage ? '／' + d.stage : ''),
+    '地點：' + [d.country, d.region, d.location].filter(Boolean).join(' '),
+    '受益：' + d.beneficiary + ' 人次' + (d.households ? '、' + d.households + ' 戶' : '') +
+      (d.volunteers ? '，義工 ' + d.volunteers + ' 人次' : '')];
+  if (d.donationAmount) lines.push('捐款：' + d.donationCurrency + ' ' + Number(d.donationAmount).toLocaleString() + (d.donationRecipient ? '（' + d.donationRecipient + '）' : ''));
+  Object.keys(d.customFields || {}).forEach(function (k) {
+    if (d.customFields[k]) lines.push(k + '：' + d.customFields[k]);
+  });
+  if (d.summary) lines.push('摘要：' + d.summary);
+  if (folderUrl) lines.push('照片資料夾：' + folderUrl);
+  return lines.join('\n');
+}
+function copyText(text) {
+  var ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.focus(); ta.select();
+  ta.setSelectionRange(0, text.length);
+  var ok = false;
+  try { ok = document.execCommand('copy'); } catch (e) { ok = false; }
+  document.body.removeChild(ta);
+  if (ok) return Promise.resolve(true);
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    return navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return false; });
+  }
+  return Promise.resolve(false);
+}
+function copyWithFallback(text, doneMsg) {
+  copyText(text).then(function (ok) {
+    if (ok) { alert(doneMsg); return; }
+    $('copy-text').value = text;
+    var dlg = $('copy-dialog');
+    if (dlg.showModal) dlg.showModal(); else dlg.setAttribute('open', '');
+    $('copy-text').select();
+  });
+}
+function copySummary() {
+  if (!lastSummary) { alert('請先送出一筆填報'); return; }
+  copyWithFallback(lastSummary, '已複製摘要，貼到 LINE 群即可');
+}
+function shareLine() {
+  if (!lastSummary) { alert('請先送出一筆填報'); return; }
+  window.open('https://line.me/R/share?text=' + encodeURIComponent(lastSummary), '_blank');
+}
+function copyLast() {
+  var raw = localStorage.getItem('lastActivityForm');
+  if (!raw) { alert('還沒有上一筆紀錄'); return; }
+  var d = JSON.parse(raw);
+  $('f-date').value = d.date; $('f-main').value = d.mainCategory; onMainChange();
+  $('f-sub').value = d.subCategory; onSubChange();
+  if (d.mainCategory === '災難救助' && d.region && $('f-scope').value === '國內') {
+    if (TAIWAN_COUNTIES.indexOf(d.region) >= 0 && d.region !== '其他') { $('f-domestic-county').value = d.region; }
+    else { $('f-domestic-county').value = '其他'; $('f-domestic-county-other').value = d.region; }
+    toggleOther('f-domestic-county', 'f-domestic-county-other');
+  }
+  $('f-location').value = d.location; $('f-beneficiary').value = d.beneficiary;
+  $('f-sessions').value = d.sessions; $('f-volunteers').value = d.volunteers;
+  $('f-households').value = d.households; $('f-expense').value = d.expense; formatMoney($('f-expense'));
+  if (d.mainCategory === '百年樹人獎助學金' && d.region) {
+    if (TAIWAN_COUNTIES.indexOf(d.region) >= 0 && d.region !== '其他') $('f-scholarship-county').value = d.region;
+    else { $('f-scholarship-county').value = '其他'; $('f-scholarship-county-other').value = d.region; }
+    toggleOther('f-scholarship-county', 'f-scholarship-county-other');
+  }
+  if (d.mainCategory === '家庭照顧者支持') onSubChange();
+  $('f-summary').value = d.summary; $('f-note').value = d.note;
+  if (REPORTERS.indexOf(d.reporter) >= 0) { $('f-reporter').value = d.reporter; $('f-reporter-other').value = ''; }
+  else if (d.reporter) { $('f-reporter').value = '其他'; $('f-reporter-other').value = d.reporter; }
+  onReporterChange();
+  document.querySelectorAll('[data-custom-field]').forEach(function (el) {
+    var v = (d.customFields || {})[el.getAttribute('data-custom-field')];
+    if (v != null) el.value = v;
+  });
+  alert('已帶入上一筆，請改日期與數字後送出');
+}
+function markNotHeld() {
+  $('f-beneficiary').value = 0; $('f-sessions').value = 0;
+  if (!$('f-summary').value) $('f-summary').value = '本月未辦理';
+  alert('已填受益 0（本月未辦理），確認日期與據點後送出');
+}
+function searchActivities() {
+  var box = $('search-results'); box.innerHTML = '<p>查詢中…</p>';
+  api('listActivities', { keyword: $('q-keyword').value.trim() }).then(function (res) {
+    if (!res.ok) throw new Error(res.error);
+    if (!res.activities.length) { box.innerHTML = '<p>查無資料</p>'; return; }
+    box.innerHTML = res.activities.map(function (a) {
+      return '<div class="result"><h3>' + esc(a.code) + ' ' + esc(a.eventName || a.subCategory) + '</h3>' +
+        '<p>' + esc(a.date) + '｜' + esc(a.mainCategory) + '／' + esc(a.subCategory) + (a.stage ? '／' + esc(a.stage) : '') + '</p>' +
+        '<p>地點：' + esc([a.country, a.region, a.location].filter(Boolean).join(' ')) + '｜受益 ' + esc(a.beneficiary) + ' 人次' +
+        (a.households ? '、' + esc(a.households) + ' 戶' : '') + '｜狀態：' + esc(a.status) + '</p>' +
+        (a.summary ? '<p>' + esc(a.summary) + '</p>' : '') +
+        Object.keys(a.customFields || {}).filter(function (k) { return a.customFields[k]; }).map(function (k) {
+          return '<p>' + esc(k) + '：' + esc(a.customFields[k]) + '</p>';
+        }).join('') +
+        (a.folderUrl ? '<p><a href="' + esc(a.folderUrl) + '" target="_blank" rel="noopener">開啟照片資料夾</a></p>' : '') +
+        '</div>';
+    }).join('');
+  }).catch(function (err) { box.innerHTML = '<p>查詢失敗：' + esc(err.message) + '</p>'; });
+}
+function loadDashboard() {
+  var box = $('dash-results'); box.innerHTML = '<p>載入中…</p>';
+  api('dashboard', { month: $('d-month').value }).then(function (res) {
+    if (!res.ok) throw new Error(res.error);
+    var t = res.total;
+    var html = '<p><b>' + (res.month || '全部月份') + '</b>：活動 ' + t.count + ' 筆、' + t.sessions +
+      ' 場、受益 ' + t.beneficiary.toLocaleString() + ' 人次、義工 ' + t.volunteers.toLocaleString() +
+      ' 人次、' + t.households.toLocaleString() + ' 戶、支出 NT$' + t.expense.toLocaleString() + '</p>';
+    var donations = Object.keys(res.donations).map(function (c) {
+      return c + ' ' + res.donations[c].toLocaleString();
+    }).join('、');
+    if (donations) html += '<p>捐款：' + donations + '（各幣別分開，不換算）</p>';
+    html += '<table><tr><th>主項</th><th>筆數</th><th>場次</th><th>受益</th><th>義工</th><th>戶數</th><th>支出</th></tr>' +
+      res.byMain.map(function (g) {
+        var row = '<tr><td><b>' + esc(g.mainCategory) + '</b></td><td>' + g.count + '</td><td>' + g.sessions +
+          '</td><td>' + g.beneficiary.toLocaleString() + '</td><td>' + g.volunteers.toLocaleString() +
+          '</td><td>' + g.households.toLocaleString() + '</td><td>' + g.expense.toLocaleString() + '</td></tr>';
+        var subs = (res.bySub || []).filter(function (s) { return s.mainCategory === g.mainCategory; });
+        row += subs.map(function (s) {
+          return '<tr class="sub-row"><td style="padding-left:22px;color:var(--muted)">└ ' + esc(s.subCategory) + '</td><td>' + s.count + '</td><td>' + s.sessions +
+            '</td><td>' + s.beneficiary.toLocaleString() + '</td><td>' + s.volunteers.toLocaleString() +
+            '</td><td>' + s.households.toLocaleString() + '</td><td>' + s.expense.toLocaleString() + '</td></tr>';
+        }).join('');
+        return row;
+      }).join('') + '</table>';
+    box.innerHTML = html;
+  }).catch(function (err) { box.innerHTML = '<p>載入失敗：' + esc(err.message) + '</p>'; });
+}
+function loadAnomaly() {
+  var month = $('a-month').value;
+  if (!month) { alert('請先選月份'); return; }
+  var box = $('anomaly-results'); box.innerHTML = '<p>檢查中…</p>';
+  api('anomaly', { month: month }).then(function (res) {
+    if (!res.ok) throw new Error(res.error);
+    var groups = { missing: [], notheld: [], filled: [] };
+    res.sites.forEach(function (s) { groups[s.status].push(s); });
+    anomalyReminder = buildReminder(month, groups.missing);
+    var html = '<p><b>' + esc(month) + '</b>：應填 ' + res.sites.length + ' 個據點，' +
+      '<span class="badge missing">完全未填 ' + groups.missing.length + '</span> ' +
+      '<span class="badge notheld">已填未辦理 ' + groups.notheld.length + '</span> ' +
+      '<span class="badge filled">已填有數字 ' + groups.filled.length + '</span></p>';
+    if (groups.missing.length) {
+      html += '<button class="btn secondary" onclick="copyReminder()">一鍵複製提醒文字（未填清單）</button>';
+    }
+    html += anomalySection('完全未填（請填數字，或填本月未辦理 0）', groups.missing, 'missing');
+    html += anomalySection('已填未辦理（0）', groups.notheld, 'notheld');
+    html += anomalySection('已填有數字', groups.filled, 'filled');
+    box.innerHTML = html;
+  }).catch(function (err) { box.innerHTML = '<p>檢查失敗：' + esc(err.message) + '</p>'; });
+}
+function anomalySection(title, sites, cls) {
+  if (!sites.length) return '';
+  var label = { missing: '完全未填', notheld: '未辦理 0', filled: '已填' }[cls];
+  return '<h2 class="section">' + esc(title) + '（' + sites.length + '）</h2>' + sites.map(function (s) {
+    return '<div class="result"><h3>' + esc(s.county) + '／' + esc(s.site) +
+      ' <span class="badge ' + cls + '">' + label + '</span></h3>' +
+      '<p>' + esc(s.subCategory) + (s.owner ? '｜負責專職：' + esc(s.owner) : '｜負責專職：未設定') +
+      (s.lastFilledMonth ? '｜上次填報：' + esc(s.lastFilledMonth) : '｜尚無填報紀錄') +
+      (cls === 'filled' ? '｜受益 ' + esc(s.beneficiary) + ' 人次' : '') + '</p></div>';
+  }).join('');
+}
+function buildReminder(month, missing) {
+  if (!missing.length) return '';
+  var lines = ['【填報提醒】' + month + ' 機構關懷／長者關懷尚有 ' + missing.length + ' 個據點未填數字：'];
+  missing.forEach(function (s) {
+    lines.push('・' + s.county + '／' + s.site + '（' + s.subCategory + (s.owner ? '，負責：' + s.owner : '') + '）');
+  });
+  lines.push('請填報該月受益人次；若該月未辦活動，請填「本月未辦理（0）」。感恩！');
+  return lines.join('\n');
+}
+function copyReminder() {
+  if (!anomalyReminder) { alert('沒有未填據點'); return; }
+  copyWithFallback(anomalyReminder, '已複製提醒文字');
+}
+function esc(s) {
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+  });
+}
+(function init() {
+  fillSelect('f-main', Object.keys(MAIN_SUBS));
+  fillSelect('f-event', EVENTS);
+  fillSelect('f-country', COUNTRIES);
+  fillSelect('f-county', Object.keys(SOCIAL_SITES).concat(['其他']));
+  fillSelect('f-domestic-county', TAIWAN_COUNTIES);
+  fillSelect('f-scholarship-county', TAIWAN_COUNTIES);
+  $('reporter-list').innerHTML = REPORTERS.map(function (r) { return '<option value="' + esc(r) + '"></option>'; }).join('');
+  var now = new Date();
+  var today = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  $('f-date').value = today;
+  $('a-month').value = today.slice(0, 7);
+  var savedMain = localStorage.getItem('lastMainCategory');
+  if (savedMain && MAIN_SUBS[savedMain]) $('f-main').value = savedMain;
+  var savedReporter = localStorage.getItem('lastReporter') || '';
+  if (REPORTERS.indexOf(savedReporter) >= 0) $('f-reporter').value = savedReporter;
+  else if (savedReporter) { $('f-reporter').value = '其他'; $('f-reporter-other').value = savedReporter; }
+  $('f-main').addEventListener('change', function () { localStorage.setItem('lastMainCategory', $('f-main').value); });
+  onReporterChange();
+  onMainChange();
+  loadCustomFields();
+})();
+</script>
+</body>
+</html>
