@@ -102,7 +102,7 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
     <div><label>場次</label><input type="number" id="f-sessions" min="0" value="1" inputmode="numeric"></div>
     <div><label>義工人次</label><input type="number" id="f-volunteers" min="0" inputmode="numeric"></div>
     <div><label>戶數</label><input type="number" id="f-households" min="0" inputmode="numeric"></div>
-    <div><label>支出（NT$）</label><input type="text" id="f-expense" inputmode="numeric" oninput="formatMoney(this)"></div>
+    <div id="expense-box"><label>支出（NT$）</label><input type="text" id="f-expense" inputmode="numeric" oninput="formatMoney(this)"></div>
     <div><label>填報人</label><input id="f-reporter" list="reporter-list" placeholder="輸入代碼或姓名，例：6311" autocomplete="off" oninput="onReporterChange()">
     <datalist id="reporter-list"></datalist>
     <input id="f-reporter-other" class="hidden" placeholder="請自填填報人姓名或單位" oninput="onReporterChange()"></div>
@@ -111,14 +111,14 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
   <label>活動摘要</label><textarea id="f-summary" rows="3" placeholder="人事時地物，例：捐贈熱水瓶給敦切學校學生"></textarea>
   <details class="more" id="more-fields">
     <summary>更多欄位（捐款、物資、備註）</summary>
-    <label>捐款（不限定災害，沒有可留空）</label>
+    <div id="donation-box"><label>捐款（不限定災害，沒有可留空）</label>
     <div class="grid">
       <div><input type="text" id="f-donation" placeholder="金額" inputmode="numeric" oninput="formatMoney(this)"></div>
       <div><select id="f-currency" onchange="toggleOther('f-currency','f-currency-other')">
         <option>台幣</option><option>美元</option><option>泰銖</option><option>緬幣</option><option>其他</option></select></div>
     </div>
     <input id="f-currency-other" class="hidden" placeholder="請自填幣別">
-    <label>受贈單位</label><input id="f-recipient" placeholder="捐款給哪個單位">
+    <label>受贈單位</label><input id="f-recipient" placeholder="捐款給哪個單位"></div>
     <label>物資</label><input id="f-materials" placeholder="例：熱水瓶 200 個">
     <label>備註</label><textarea id="f-note" rows="2"></textarea>
   </details>
@@ -143,6 +143,7 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
   <label>關鍵字（活動、備註、編號、地點）</label>
   <input id="q-keyword" placeholder="例：尼泊爾">
   <button class="btn" onclick="searchActivities()">查詢</button>
+  <button class="btn secondary" id="export-btn" onclick="exportCsv()">匯出 CSV</button>
   <div id="search-results"></div>
 </section>
 
@@ -162,7 +163,7 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
 </section>
 <section class="card hidden" id="page-admin">
   <h2 class="section">自訂欄位管理</h2>
-  <p class="small">僅管理員（6311-黃興育、6336-王軍智）可新增／編輯自訂欄位。請先在填報頁選擇管理員填報人。專職可使用填報與查詢功能。</p>
+  <p class="small">僅管理員（6311-黃興育、6336-王軍智）可新增／編輯自訂欄位。請先在填報頁選擇管理員填報人。專職可填報、查詢、儀表板、異常檢視與匯出；義工只能填報與查詢自己填的紀錄。</p>
   <div id="admin-denied" class="result"><p>目前填報人不是管理員，無法編輯自訂欄位。</p></div>
   <div id="admin-editor" class="hidden">
     <label>欄位名稱</label><input id="cf-name" placeholder="例：課程名稱">
@@ -172,6 +173,12 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
     <label><input type="checkbox" id="cf-enabled" style="width:auto" checked> 啟用（顯示在填報表單）</label>
     <button class="btn" onclick="saveCustomField()">儲存自訂欄位</button>
     <div id="cf-progress"></div>
+    <h2 class="section">紀錄作廢／月結鎖定（管理員）</h2>
+    <label>活動編號（作廢）</label><input id="void-code" placeholder="例：2026-災害-001">
+    <button class="btn secondary" onclick="voidActivity()">作廢此紀錄</button>
+    <label>月結月份</label><input type="month" id="lock-month">
+    <button class="btn secondary" onclick="lockMonth()">月結鎖定</button>
+    <div id="admin-progress"></div>
   </div>
   <h2 class="section">現有自訂欄位</h2>
   <div id="cf-list"><p>載入中…</p></div>
@@ -204,6 +211,8 @@ var THAI_COUNTIES = ['清萊', '其他'];
 var THAI_SITES = ['帕黨培英中學', '清萊建華中學', '清萊懷恩小學', '其他'];
 var REPORTERS = ['6311-黃興育','6336-王軍智','6342-蔡苓苓','6330-蔡雪紅','6327-江美玲','6351-吳慎','其他'];
 var ADMIN_REPORTERS = ['6311-黃興育','6336-王軍智'];
+var STAFF_REPORTERS = ['6342-蔡苓苓','6330-蔡雪紅','6327-江美玲','6351-吳慎'];
+var lastSearchResults = [];
 var FAMILY_SITES = ['中山安心小棧','新店安心小棧','屏東分會','潮州分會','其他'];
 var customFields = [];
 var SOCIAL_SITES = {
@@ -366,10 +375,11 @@ function collectForm() {
     date: $('f-date').value, mainCategory: main, subCategory: $('f-sub').value,
     location: $('f-location').value.trim(), beneficiary: $('f-beneficiary').value,
     sessions: $('f-sessions').value, volunteers: $('f-volunteers').value,
-    households: $('f-households').value, expense: moneyValue('f-expense'),
-    donationAmount: moneyValue('f-donation'),
-    donationCurrency: moneyValue('f-donation') ? valueOrOther('f-currency', 'f-currency-other') : '',
-    donationRecipient: $('f-recipient').value.trim(), materials: $('f-materials').value.trim(),
+    households: $('f-households').value,
+    expense: reporterRole() === 'volunteer' ? 0 : moneyValue('f-expense'),
+    donationAmount: reporterRole() === 'volunteer' ? 0 : moneyValue('f-donation'),
+    donationCurrency: reporterRole() !== 'volunteer' && moneyValue('f-donation') ? valueOrOther('f-currency', 'f-currency-other') : '',
+    donationRecipient: reporterRole() === 'volunteer' ? '' : $('f-recipient').value.trim(), materials: $('f-materials').value.trim(),
     summary: $('f-summary').value.trim(), note: $('f-note').value.trim(),
     reporter: reporterValue(), stage: '', eventName: '', country: '', region: '', customFields: collectCustomFields()
   };
@@ -391,12 +401,31 @@ function reporterValue() {
   return $('f-reporter').value.trim() === '其他' ? $('f-reporter-other').value.trim() : $('f-reporter').value.trim();
 }
 function isAdminReporter() { return ADMIN_REPORTERS.indexOf(reporterValue()) >= 0; }
+function reporterRole() {
+  var r = reporterValue();
+  if (ADMIN_REPORTERS.indexOf(r) >= 0) return 'admin';
+  if (STAFF_REPORTERS.indexOf(r) >= 0) return 'staff';
+  return 'volunteer';
+}
+function applyRole() {
+  var role = reporterRole();
+  var volunteer = role === 'volunteer';
+  $('tab-dash').classList.toggle('hidden', volunteer);
+  $('tab-anomaly').classList.toggle('hidden', volunteer);
+  $('tab-admin').classList.toggle('hidden', role !== 'admin');
+  $('expense-box').classList.toggle('hidden', volunteer);
+  $('donation-box').classList.toggle('hidden', volunteer);
+  $('export-btn').classList.toggle('hidden', volunteer);
+  if (volunteer && (!$('page-dash').classList.contains('hidden') || !$('page-anomaly').classList.contains('hidden') || !$('page-admin').classList.contains('hidden'))) showTab('fill');
+  if (role !== 'admin' && !$('page-admin').classList.contains('hidden')) showTab('fill');
+}
 function onReporterChange() {
   $('f-reporter-other').classList.toggle('hidden', $('f-reporter').value.trim() !== '其他');
   localStorage.setItem('lastReporter', reporterValue());
   var admin = isAdminReporter();
   $('admin-editor').classList.toggle('hidden', !admin);
   $('admin-denied').classList.toggle('hidden', admin);
+  applyRole();
   if (customFields.length) renderCustomFields();
 }
 function collectCustomFields() {
@@ -597,7 +626,7 @@ function buildSummary(d, code, folderUrl) {
     '地點：' + [d.country, d.region, d.location].filter(Boolean).join(' '),
     '受益：' + d.beneficiary + ' 人次' + (d.households ? '、' + d.households + ' 戶' : '') +
       (d.volunteers ? '，義工 ' + d.volunteers + ' 人次' : '')];
-  if (d.donationAmount) lines.push('捐款：' + d.donationCurrency + ' ' + Number(d.donationAmount).toLocaleString() + (d.donationRecipient ? '（' + d.donationRecipient + '）' : ''));
+  if (d.donationRecipient) lines.push('受贈單位：' + d.donationRecipient);
   Object.keys(d.customFields || {}).forEach(function (k) {
     if (d.customFields[k]) lines.push(k + '：' + d.customFields[k]);
   });
@@ -673,8 +702,9 @@ function markNotHeld() {
 }
 function searchActivities() {
   var box = $('search-results'); box.innerHTML = '<p>查詢中…</p>';
-  api('listActivities', { keyword: $('q-keyword').value.trim() }).then(function (res) {
+  api('listActivities', { keyword: $('q-keyword').value.trim(), reporter: reporterValue() }).then(function (res) {
     if (!res.ok) throw new Error(res.error);
+    lastSearchResults = res.activities;
     if (!res.activities.length) { box.innerHTML = '<p>查無資料</p>'; return; }
     box.innerHTML = res.activities.map(function (a) {
       return '<div class="result"><h3>' + esc(a.code) + ' ' + esc(a.eventName || a.subCategory) + '</h3>' +
@@ -686,13 +716,47 @@ function searchActivities() {
           return '<p>' + esc(k) + '：' + esc(a.customFields[k]) + '</p>';
         }).join('') +
         (a.folderUrl ? '<p><a href="' + esc(a.folderUrl) + '" target="_blank" rel="noopener">開啟照片資料夾</a></p>' : '') +
+        (isAdminReporter() ? '<button class="btn secondary" onclick="voidActivity(\'' + esc(a.code) + '\')">作廢此紀錄</button>' : '') +
         '</div>';
     }).join('');
   }).catch(function (err) { box.innerHTML = '<p>查詢失敗：' + esc(err.message) + '</p>'; });
 }
+function voidActivity(code) {
+  if (!isAdminReporter()) { alert('僅管理員可作廢紀錄'); return; }
+  code = code || $('void-code').value.trim();
+  if (!code) { alert('請填活動編號'); return; }
+  if (!confirm('確定作廢 ' + code + '？作廢後不列入統計。')) return;
+  api('setStatus', { code: code, status: '作廢', reporter: reporterValue() }).then(function (res) {
+    if (!res.ok) throw new Error(res.error || '作廢失敗');
+    alert('已作廢 ' + code);
+    if (!$('page-search').classList.contains('hidden')) searchActivities();
+  }).catch(function (err) { alert('作廢失敗：' + err.message); });
+}
+function lockMonth() {
+  if (!isAdminReporter()) { alert('僅管理員可月結鎖定'); return; }
+  var month = $('lock-month').value;
+  if (!month) { alert('請先選月結月份'); return; }
+  if (!confirm('確定月結鎖定 ' + month + '？')) return;
+  api('lockMonth', { month: month, reporter: reporterValue() }).then(function (res) {
+    if (!res.ok) throw new Error(res.error || '月結失敗');
+    $('admin-progress').textContent = '已月結鎖定 ' + res.locked + ' 筆。';
+  }).catch(function (err) { $('admin-progress').textContent = '月結失敗：' + err.message; });
+}
+function exportCsv() {
+  if (reporterRole() === 'volunteer') { alert('義工無法匯出'); return; }
+  if (!lastSearchResults.length) { alert('請先查詢，再匯出'); return; }
+  var head = ['活動編號','日期','主項','子活動','階段','事件','國家','地區','地點','場次','受益人次','義工人次','戶數','支出','捐款金額','捐款幣別','受贈單位','摘要','填報人','狀態'];
+  var lines = [head.join(',')].concat(lastSearchResults.map(function (a) {
+    return [a.code,a.date,a.mainCategory,a.subCategory,a.stage,a.eventName,a.country,a.region,a.location,a.sessions,a.beneficiary,a.volunteers,a.households,a.expense,a.donationAmount,a.donationCurrency,a.donationRecipient,a.summary,a.reporter,a.status]
+      .map(function (v) { return '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"'; }).join(',');
+  }));
+  var blob = new Blob(['\ufeff' + lines.join('\n')], { type: 'text/csv;charset=utf-8' });
+  var a = document.createElement('a'); a.href = URL.createObjectURL(blob);
+  a.download = '活動紀錄匯出.csv'; a.click(); URL.revokeObjectURL(a.href);
+}
 function loadDashboard() {
   var box = $('dash-results'); box.innerHTML = '<p>載入中…</p>';
-  api('dashboard', { month: $('d-month').value }).then(function (res) {
+  api('dashboard', { month: $('d-month').value, reporter: reporterValue() }).then(function (res) {
     if (!res.ok) throw new Error(res.error);
     var t = res.total;
     var html = '<p><b>' + (res.month || '全部月份') + '</b>：活動 ' + t.count + ' 筆、' + t.sessions +
@@ -709,9 +773,16 @@ function loadDashboard() {
           '</td><td>' + g.households.toLocaleString() + '</td><td>' + g.expense.toLocaleString() + '</td></tr>';
         var subs = (res.bySub || []).filter(function (s) { return s.mainCategory === g.mainCategory; });
         row += subs.map(function (s) {
-          return '<tr class="sub-row"><td style="padding-left:22px;color:var(--muted)">└ ' + esc(s.subCategory) + '</td><td>' + s.count + '</td><td>' + s.sessions +
+          var subRow = '<tr class="sub-row"><td style="padding-left:22px;color:var(--muted)">└ ' + esc(s.subCategory) + '</td><td>' + s.count + '</td><td>' + s.sessions +
             '</td><td>' + s.beneficiary.toLocaleString() + '</td><td>' + s.volunteers.toLocaleString() +
             '</td><td>' + s.households.toLocaleString() + '</td><td>' + s.expense.toLocaleString() + '</td></tr>';
+          var events = (res.byEvent || []).filter(function (e) { return e.mainCategory === g.mainCategory && e.subCategory === s.subCategory; });
+          subRow += events.map(function (e) {
+            return '<tr class="event-row"><td style="padding-left:44px;color:var(--muted);font-size:14px">└ ' + esc(e.eventName) + '</td><td>' + e.count + '</td><td>' + e.sessions +
+              '</td><td>' + e.beneficiary.toLocaleString() + '</td><td>' + e.volunteers.toLocaleString() +
+              '</td><td>' + e.households.toLocaleString() + '</td><td>' + e.expense.toLocaleString() + '</td></tr>';
+          }).join('');
+          return subRow;
         }).join('');
         return row;
       }).join('') + '</table>';
@@ -722,7 +793,7 @@ function loadAnomaly() {
   var month = $('a-month').value;
   if (!month) { alert('請先選月份'); return; }
   var box = $('anomaly-results'); box.innerHTML = '<p>檢查中…</p>';
-  api('anomaly', { month: month }).then(function (res) {
+  api('anomaly', { month: month, reporter: reporterValue() }).then(function (res) {
     if (!res.ok) throw new Error(res.error);
     var groups = { missing: [], notheld: [], filled: [] };
     res.sites.forEach(function (s) { groups[s.status].push(s); });
