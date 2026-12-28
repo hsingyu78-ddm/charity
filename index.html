@@ -169,18 +169,23 @@ function dashboard_(d) {
   var rows = readActivities_().filter(function (r) {
     return r['狀態'] !== '作廢' && (!month || fmtDate_(r['日期']).slice(0, 7) === month);
   });
-  var byMain = {}, donations = {}, total = { sessions: 0, beneficiary: 0, volunteers: 0, households: 0, expense: 0, count: rows.length };
+  var byMain = {}, bySub = {}, donations = {}, total = { sessions: 0, beneficiary: 0, volunteers: 0, households: 0, expense: 0, count: rows.length };
   rows.forEach(function (r) {
     var m = r['主項'] || '未分類';
     if (!byMain[m]) byMain[m] = { mainCategory: m, count: 0, sessions: 0, beneficiary: 0, volunteers: 0, households: 0, expense: 0 };
     var g = byMain[m];
     g.count++; g.sessions += num_(r['場次']); g.beneficiary += num_(r['受益人次']);
     g.volunteers += num_(r['義工人次']); g.households += num_(r['戶數']); g.expense += num_(r['支出NT']);
+    var sub = r['子活動'] || '未分類', key = m + '|' + sub;
+    if (!bySub[key]) bySub[key] = { mainCategory: m, subCategory: sub, count: 0, sessions: 0, beneficiary: 0, volunteers: 0, households: 0, expense: 0 };
+    var sg = bySub[key];
+    sg.count++; sg.sessions += num_(r['場次']); sg.beneficiary += num_(r['受益人次']);
+    sg.volunteers += num_(r['義工人次']); sg.households += num_(r['戶數']); sg.expense += num_(r['支出NT']);
     total.sessions += num_(r['場次']); total.beneficiary += num_(r['受益人次']);
     total.volunteers += num_(r['義工人次']); total.households += num_(r['戶數']); total.expense += num_(r['支出NT']);
     if (r['捐款金額']) donations[r['捐款幣別'] || '台幣'] = (donations[r['捐款幣別'] || '台幣'] || 0) + num_(r['捐款金額']);
   });
-  return { ok: true, month: month, total: total, byMain: Object.keys(byMain).map(function (k) { return byMain[k]; }), donations: donations };
+  return { ok: true, month: month, total: total, byMain: Object.keys(byMain).map(function (k) { return byMain[k]; }), bySub: Object.keys(bySub).map(function (k) { return bySub[k]; }), donations: donations };
 }
 
 function setStatus_(d) {
