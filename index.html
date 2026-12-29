@@ -9,12 +9,19 @@
 *{box-sizing:border-box}body{margin:0;font-family:"Noto Sans TC","PingFang TC","Microsoft JhengHei",sans-serif;background:var(--bg);color:var(--text);font-size:18px;line-height:1.6}
 header{background:var(--brown);color:#fff;padding:16px;text-align:center}header h1{margin:0;font-size:24px}header p{margin:4px 0 0;font-size:15px;opacity:.9}
 body{display:flex}nav{display:flex;flex-direction:column;gap:8px;padding:16px 12px;width:150px;flex:0 0 150px;position:sticky;top:0;height:100vh;box-sizing:border-box}main{flex:1;min-width:0}
+#menu-btn{display:none}
+#menu-overlay{display:none}
 @media(max-width:640px){
  body{display:block}
- nav{position:fixed;left:0;right:0;bottom:0;top:auto;width:auto;height:auto;flex-direction:row;gap:0;padding:0;background:#fff;border-top:2px solid var(--gold);z-index:50}
- nav button{flex:1;width:auto;text-align:center;font-size:16px;padding:14px 2px;border:0;border-radius:0;background:#fff}
- main{padding-bottom:180px}
- #submit-btn{position:fixed;left:12px;right:12px;bottom:64px;width:auto;z-index:49;margin:0;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+ #menu-btn{display:block;position:fixed;top:12px;left:12px;z-index:61;width:52px;height:52px;border:2px solid var(--gold);border-radius:12px;background:#fff;color:var(--brown);font-size:28px;line-height:1;cursor:pointer;box-shadow:0 2px 8px rgba(0,0,0,.25)}
+ #menu-overlay{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:59}
+ #menu-overlay.show{display:block}
+ nav{position:fixed;left:-270px;top:0;bottom:0;width:240px;height:auto;flex-direction:column;gap:10px;padding:76px 16px 16px;background:#fff;border-right:2px solid var(--gold);z-index:60;transition:left .25s ease;box-shadow:4px 0 16px rgba(0,0,0,.2)}
+ nav.open{left:0}
+ nav button{width:100%;text-align:left;font-size:20px;padding:16px 14px}
+ header{padding-left:76px;padding-right:16px;text-align:left}
+ main{padding-bottom:110px}
+ #submit-btn{position:fixed;left:12px;right:12px;bottom:16px;width:auto;z-index:49;margin:0;box-shadow:0 4px 14px rgba(0,0,0,.25)}
 }
 nav button{font-size:18px;padding:12px 10px;width:100%;text-align:left;border-radius:999px;border:2px solid var(--gold);background:#fff;cursor:pointer}
 nav button.active{background:var(--gold);color:#fff;font-weight:700}
@@ -53,7 +60,9 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
 </style>
 </head>
 <body>
-<nav>
+<button id="menu-btn" aria-label="開啟選單" onclick="toggleMenu()">☰</button>
+<div id="menu-overlay" onclick="closeMenu()"></div>
+<nav id="side-nav">
   <button id="tab-fill" class="active" onclick="showTab('fill')">填報</button>
   <button id="tab-search" onclick="showTab('search')">查詢</button>
   <button id="tab-dash" onclick="showTab('dash')">儀表板</button>
@@ -202,7 +211,7 @@ input.invalid,select.invalid{border:2.5px solid var(--red);background:#fdf0ef}
 
 <script>
 /* ===== 設定：部署 Apps Script 後，把網頁應用程式網址貼在這裡 ===== */
-var APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbx15c2z3_-meYq1JfR_v4xmNhLJpY4aJhUl7uZnmoR4GkwHUyhk7WcKk3nqnCltb5cEWg/exec';
+var APPS_SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxUleerV9qqo7KOWhO8E3M95DqLxIc9Rgd2m_qvMeAtDZRlYXLK8Cn4n_TW3i_Jb_-eSQ/exec';
 
 var MAIN_SUBS = {
   '災難救助': ['國內災害', '國外災害'],
@@ -302,7 +311,18 @@ function $(id) { return document.getElementById(id); }
 function fillSelect(id, options) {
   $(id).innerHTML = options.map(function (o) { return '<option>' + o + '</option>'; }).join('');
 }
+function toggleMenu() {
+  var open = $('side-nav').classList.toggle('open');
+  $('menu-overlay').classList.toggle('show', open);
+  $('menu-btn').setAttribute('aria-label', open ? '關閉選單' : '開啟選單');
+}
+function closeMenu() {
+  $('side-nav').classList.remove('open');
+  $('menu-overlay').classList.remove('show');
+  $('menu-btn').setAttribute('aria-label', '開啟選單');
+}
 function showTab(name) {
+  closeMenu();
   ['fill', 'search', 'dash', 'anomaly', 'admin'].forEach(function (t) {
     $('page-' + t).classList.toggle('hidden', t !== name);
     $('tab-' + t).classList.toggle('active', t === name);
